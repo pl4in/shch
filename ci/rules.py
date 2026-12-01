@@ -19,6 +19,11 @@ def load(path: Path = RULES / "rules.yaml") -> dict:
         values = [rule[key] for rule in data["rules"]]
         if len(values) != len(set(values)):
             raise ValueError(f"duplicate {key}")
+    for rule in data["rules"]:
+        params = rule["params"]
+        # Otherwise the same old failures would renew a ban that just ended.
+        if rule["action"] == "ban_ip" and params["banSec"] < params["windowSec"]:
+            raise ValueError("banSec must not be shorter than windowSec")
     return data
 
 

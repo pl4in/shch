@@ -50,3 +50,10 @@ def test_throttle_cannot_raise_the_limit(tmp_path):
     data["rules"][2]["params"]["cpus"] = 2
     with pytest.raises(jsonschema.ValidationError):
         rules.load(write(tmp_path, data))
+
+
+def test_ban_shorter_than_window_is_rejected(tmp_path):
+    data = copy.deepcopy(rules.load())
+    data["rules"][0]["params"]["banSec"] = 599
+    with pytest.raises(ValueError, match="banSec"):
+        rules.load(write(tmp_path, data))
