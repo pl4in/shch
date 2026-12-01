@@ -50,3 +50,10 @@ variable "app_image" {
   type        = string
   default     = "ghcr.io/pl4in/shch-app"
 }
+
+variable "notify_email" {
+  description = "Optional address for alert_only notifications. Null means log only (FR-27)."
+  type        = string
+  default     = null
+  sensitive   = true
+}

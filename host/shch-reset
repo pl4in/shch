@@ -1,0 +1,15 @@
+#!/bin/bash
+# Returns the host to a known state between simulations (FR-28).
+set -euo pipefail
+image=${1:?usage: shch-reset IMAGE DIGEST}
+digest=${2:?usage: shch-reset IMAGE DIGEST}
+
+# Stop pending unban timers first, so an old one cannot lift a later ban.
+systemctl stop 'shch-unban-*.timer' 2>/dev/null || true
+if iptables -w -n -L SHCH-BAN >/dev/null 2>&1; then
+  iptables -w -F SHCH-BAN
+fi
+/usr/local/sbin/shch-deploy "$image" "$digest"
+# Crashes before this moment no longer count towards quarantine (FR-23).
+date +%s.%N > /var/lib/shch/reset_at
+echo "reset done"

@@ -16,6 +16,9 @@ mkdir -p "$run_dir"
 exec 9>"$run_dir/deploy.lock"
 flock -w 120 9 || { echo "another deploy is running" >&2; exit 1; }
 
+# A process started by docker must not inherit the lock and keep it held.
+docker() { command docker "$@" 9>&-; }
+
 # Pull first: a failed pull must leave the running container alone.
 docker pull --quiet "$image@$digest"
 docker network inspect shch-net >/dev/null 2>&1 || docker network create shch-net >/dev/null

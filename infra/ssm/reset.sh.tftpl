@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+digest="$${SSM_digest:-}"
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "invalid digest" >&2; exit 2; }
+exec /usr/local/sbin/shch-reset "${image}" "$digest"
