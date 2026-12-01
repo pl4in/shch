@@ -41,6 +41,8 @@ app = FastAPI(
 
 @app.get("/healthz")
 async def healthz(response: Response) -> dict[str, str | int]:
+    if os.environ.get("AC6_BREAK_HEALTH"):
+        raise RuntimeError("deliberate failure for AC-6")
     if app.state.degraded:
         response.status_code = 503
         return {"status": "degraded"}
