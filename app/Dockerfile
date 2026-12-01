@@ -6,6 +6,10 @@ RUN python -m venv --without-pip /opt/venv \
       --require-hashes --only-binary :all: -r /tmp/requirements.txt
 
 FROM docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# CVE-2026-124851: fixed package is newer than the base image. Drop once the base includes it.
+RUN apt-get update \
+ && apt-get install -y --only-upgrade --no-install-recommends libzstd1=1.5.7+dfsg-1+deb13u1 \
+ && rm -rf /var/lib/apt/lists/*
 # pip is not needed at run time
 RUN pip uninstall -y --root-user-action=ignore pip
 COPY --from=build /opt/venv /opt/venv
