@@ -6,7 +6,7 @@
 **Course:** CSSF4017P PBL Assignment 2  
 **Main track:** E (Unit V: virtualization and cloud security)  
 **Secondary track:** A (Unit I: OS monitoring, hardening, recovery)  
-**Spec version:** 0.5 (see Changelog)  
+**Spec version:** 0.6 (see Changelog)  
 
 ## Context
 
@@ -113,7 +113,7 @@ bench/              measure.py
 - FR-20: The Lambda MUST suppress a rule while an unexpired cooldown item exists for `(ruleId, target)`. The check MUST be one DynamoDB conditional write with `ttl = now + cooldownSec` and condition `attribute_not_exists(pk) OR #ttl <= :now`. Correctness MUST NOT depend on DynamoDB TTL deletion, which can lag by days and serves only as cleanup.
 - FR-21: `shch-act` MUST accept only the actions `ban_ip`, `restart_container`, `throttle_container`, `quarantine_container`, `alert_only`. Any other value MUST exit non-zero and log a rejection record. The SSM document MUST NOT use `allowedValues` for `action` (the script is the enforcement and logging point). It MUST pass all parameters with `interpolationType: ENV_VAR`, never by substitution into shell text, and MUST apply an `allowedPattern` to `target`, `ruleId`, and `actionId`.
 - FR-22: `ban_ip` MUST add an `iptables` DROP rule for each source IP with at least `threshold` failures in the last `windowSec` seconds in `auth.log`, and MUST remove it after `banSec` seconds using a transient systemd timer. A failure is a line containing `Invalid user` or `not allowed because not listed in AllowUsers`, the same lines D-01 matches. It MUST skip loopback, RFC 1918 addresses, and any address listed in `/etc/shch/allowlist`, and MUST NOT add a duplicate rule. `windowSec` MUST exceed worst-case detection delay (NFR-1), so the default is 600.
-- FR-23: `quarantine_container` MUST act only if at least `threshold` `die` events occurred in the last `windowSec` seconds and after the last reset. It MUST set `--restart no`, disconnect the container from all networks, stop it, write `/var/lib/shch/quarantine/<ts>/state.json` with `"quarantined": true`, and rename it to `<name>-quarantined-<ts>`. It MUST NOT remove the container. (Docker cannot add a label to an existing container, so the name and state file are the marker.)
+- FR-23: `quarantine_container` MUST act only if at least `threshold` `die` events occurred in the last `windowSec` seconds and after the last reset. It MUST set `--restart no`, disconnect the container from all networks, stop it, write `/var/lib/shch/quarantine/<ts>/state.json` with `"quarantined": true`, and rename it to `<name>-quarantined-<ts>`. It MUST NOT remove the container. It MUST then verify that no original network remains and the container is stopped, and report an error otherwise. (Docker cannot add a label to an existing container, so the name and state file are the marker.)
 - FR-24: `quarantine_container` MUST save `docker inspect` output, `docker logs`, and a `docker export` tarball to `/var/lib/shch/quarantine/<ts>/`, with a `SHA256SUMS` manifest.
 - FR-25: `throttle_container` MUST set the container CPU limit to `params.cpus` using `docker update`, unless it is already at or below that value. `restart_container` MUST run `docker restart` with a 10 s stop timeout, only if the container is currently unhealthy.
 - FR-26: Every `shch-act` invocation MUST append one `ActionLogLine` (Data Models) to `/var/log/shch/actions.jsonl`. When a precondition in FR-22, FR-23 or FR-25 is not met, the result MUST be `noop` with exit code 0. This makes repeated calls safe while an alarm is still clearing.
@@ -129,7 +129,7 @@ bench/              measure.py
   - `crashloop.sh` MUST send SIGKILL to the container's PID from the host. `docker kill` counts as a manual stop and prevents the restart policy from acting. It MUST wait for the container to be running again between kills.
   - `unhealthy.sh` MUST send SIGUSR1 to that PID (FR-37).
   - `reset.sh` MUST run before each run: call SSM document `shch-reset` (remove SHCH bans, recreate `shch-app` from the current digest at 0.5 CPU, record the reset time), delete cooldown items, and wait until all five alarms are `OK`.
-- FR-29: `bench/measure.py` MUST compute, per run, `t_detect` (`alarmTs`) and `t_remediate` (`doneTs`) minus `t_start`, both from the first non-suppressed ActionRecord for that scenario after `t_start`, and output a CSV. `describe-alarms` MUST NOT be used as the source because it holds only the latest state change.
+- FR-29: `bench/measure.py` MUST compute, per run, `t_detect` (`alarmTs`) and `t_remediate` (`doneTs`) minus `t_start`, both from the first ActionRecord with `result` `ok` (or `alert_only`) for that scenario after `t_start`, and output a CSV. `describe-alarms` MUST NOT be used as the source because it holds only the latest state change.
 - FR-30: A scheduled workflow (`status.yml`, every 5 min, also runnable by hand, only while repository variable `STATUS_ENABLED` is `true`) MUST read DynamoDB, alarm states and metrics through a read-only OIDC role, sanitize them, and publish `status.json` and a static `index.html` to GitHub Pages. The page MUST:
   - Show container health and last heartbeat, the five detector states, 24 h of container CPU, recent actions with latency, and the benchmark results.
   - Show the age of the data and mark it stale after 20 min, so old data is never presented as live. GitHub may delay scheduled runs.
@@ -150,7 +150,7 @@ bench/              measure.py
 - NFR-5 (memory): Steady-state host memory use MUST be at most 700 MiB (`free -m`, 10 min average).
 - NFR-6 (disk): Root volume usage MUST stay below 60% during all simulations.
 - NFR-7 (disclosure): The published `status.json` and `index.html` MUST NOT contain AWS account IDs, instance IDs, ARNs, or full IP addresses. CI MUST regex-check for `\b\d{12}\b`, `\bi-[0-9a-f]{8,17}\b`, `arn:aws`, and IPv4 patterns. Workflows MUST mask role ARNs, the account ID, and the instance ID in logs (`::add-mask::` or GitHub secrets).
-- NFR-8 (least privilege): No project role may use `Resource: "*"` except for actions without resource-level scoping here: `ssm:GetCommandInvocation` (Lambda, deploy), `cloudwatch:DescribeAlarms` (Lambda, status), `cloudwatch:GetMetricData` (status), and `logs:DescribeLogGroups` (instance). AWS-managed `AmazonSSMManagedInstanceCore` is exempt. The deploy role MUST allow only: `ssm:SendCommand` on documents `shch-install` and `shch-deploy` and on instances tagged `Project=shch` (never `AWS-RunShellScript`), `ssm:GetCommandInvocation`, `ssm:GetParameter` on `/shch/*`, and `ssm:PutParameter` on `/shch/rules`, `/shch/app/current_digest`, `/shch/app/prev_digest`.
+- NFR-8 (least privilege): No project role may use `Resource: "*"` except for actions without resource-level scoping here: `ssm:GetCommandInvocation` (Lambda, deploy), `cloudwatch:DescribeAlarms` (status), `cloudwatch:GetMetricData` (status), and `logs:DescribeLogGroups` (instance). AWS-managed `AmazonSSMManagedInstanceCore` is exempt. The deploy role MUST allow only: `ssm:SendCommand` on documents `shch-install` and `shch-deploy` and on instances tagged `Project=shch` (never `AWS-RunShellScript`), `ssm:GetCommandInvocation`, `ssm:GetParameter` on `/shch/*`, and `ssm:PutParameter` on `/shch/rules`, `/shch/app/current_digest`, `/shch/app/prev_digest`.
 - NFR-9 (reproducibility): A fresh `terraform apply` followed by a `main` push MUST produce a working stack with no console steps, in under 20 minutes. Excluded one-time setup: GitHub secrets, enabling Pages, making the GHCR package public, confirming the SNS email, and importing the Session Manager document (EC-16).
 - NFR-10 (supply chain): Every third-party GitHub Action MUST be pinned to a full commit SHA. The Docker base image and all scanner images MUST be pinned by digest, and Python dependencies by hash. Newly adopted dependency versions SHOULD be at least 14 days old unless they fix a vulnerability.
 
@@ -451,6 +451,7 @@ interface StatusFile {
 | status | string | `Success`, `Failed`, `Suppressed` |
 | error | string | Present only when `Failed` |
 | trigger | string | `event` or `sweep` |
+| result | string | `shch-act` result, absent if unknown |
 | alarmTs | string | Alarm state timestamp (event) or `StateUpdatedTimestamp` (sweep), used for `t_detect` |
 | doneTs | string | Completion time, used for `t_remediate` |
 | ttl | number | Epoch seconds. Cooldown items: now + `cooldownSec`, compared explicitly per FR-20. Action records: now + 30 days |
@@ -485,6 +486,7 @@ All alarms: 1 evaluation period, 1 datapoint, `treat_missing_data = notBreaching
 |---|---|---|
 | ts | string | ISO 8601 UTC |
 | actionId | string | Matches DynamoDB `pk` suffix |
+| ruleId | string | Matches `R-\d+`, or the rejected value |
 | action | string | Allowed action or rejected value |
 | target | string | Container name, IP, or `host` |
 | result | string | `ok`, `noop`, `error`, `rejected`, `skipped_allowlist` |
@@ -526,12 +528,12 @@ All alarms: 1 evaluation period, 1 datapoint, `treat_missing_data = notBreaching
 2. `infra/` base: budget, VPC, SG, EC2, instance profile, Session Manager logging (FR-9 to FR-13, FR-32). Prove AC-8, AC-9, AC-24.
 3. OIDC provider, deploy role, SSM parameters and documents, `deploy.yml` with smoke test and rollback (FR-5 to FR-8, FR-36). Prove AC-4 to AC-7, AC-21 (the sshd config arrives through `shch-install`), AC-31.
 4. Host agents: auditd rules, CloudWatch agent, `shch-watch` (FR-14 to FR-16). Prove AC-10.
-5. Detectors, EventBridge, Lambda, DynamoDB, `shch-act` (FR-17 to FR-27, FR-33, FR-35, FR-38). Prove AC-11 to AC-17, AC-22, AC-25, AC-27 to AC-30.
+5. Detectors, EventBridge, Lambda, DynamoDB, `shch-act` (FR-17 to FR-27, FR-33 to FR-35, FR-38). Prove AC-11 to AC-17, AC-22, AC-25 to AC-30.
 6. `sim/`, `reset.sh` and `bench/` runs, 10 per scenario (FR-28, FR-29, NFR-1). Prove AC-23.
 7. `status.yml` and GitHub Pages (FR-30). Prove AC-18, AC-32.
 8. Capture all evidence, then `terraform destroy` (FR-31). Prove AC-19.
 
-Stretch (SHOULD/MAY): FR-27 SNS delivery, FR-34 (AC-26), EC-3 heartbeat alarm.
+Stretch (SHOULD/MAY): FR-27 SNS delivery and EC-3 heartbeat alarm, both created only when `notify_email` is set.
 
 ## Evidence Plan
 
@@ -548,6 +550,10 @@ Stretch (SHOULD/MAY): FR-27 SNS delivery, FR-34 (AC-26), EC-3 heartbeat alarm.
 | Threat table | STRIDE rows per component | 4 Design and Methodology |
 
 ## Changelog
+
+### 0.6 (2026-12-02)
+
+- ActionRecord `result`, ActionLogLine `ruleId`, quarantine verification, dashboard moved to step 5, Lambda alarm access scoped.
 
 ### 0.5 (2026-12-02)
 
