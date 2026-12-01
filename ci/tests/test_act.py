@@ -79,6 +79,12 @@ esac
                 for _ in range(count):
                     log.write(json.dumps({"ts": ago(age), "event": event, "container": name}) + "\n")
 
+        def cpu(self, *percents, age=5):
+            with (tmp_path / "var/log/shch/docker-events.jsonl").open("a") as log:
+                for percent in percents:
+                    log.write(json.dumps({"ts": ago(age), "event": "cpu", "container": "shch-app",
+                                          "cpuPctOfLimit": percent}) + "\n")
+
         def act(self, action, params=None, target="shch-app", raw=None):
             import os
             result = subprocess.run(
@@ -177,12 +183,27 @@ def test_restart_only_when_unhealthy(host, health, result):
 @pytest.mark.parametrize(("nano", "result"), [(500_000_000, "ok"), (0, "ok"), (250_000_000, "noop"), (100_000_000, "noop")])
 def test_throttle_never_raises_the_limit(host, nano, result):
     host.container(nano=nano)
+    host.cpu(100.0)
     assert host.act("throttle_container", {"cpus": 0.25})[1]["result"] == result
     assert ("docker update --cpus 0.25 shch-app" in host.calls()) == (result == "ok")
 
 
+@pytest.mark.parametrize(
+    "setup",
+    [lambda h: None, lambda h: h.cpu(100.0, 3.0), lambda h: h.cpu(100.0, age=46),
+     lambda h: (h.cpu(100.0, age=30), (h.root / "var/lib/shch/reset_at").write_text(str(datetime.now().timestamp() - 10)))],
+    ids=["no samples", "already recovered", "stale sample", "before reset"],
+)
+def test_throttle_only_while_cpu_is_high(host, setup):
+    host.container()
+    setup(host)
+    assert host.act("throttle_container", {"cpus": 0.25})[1]["result"] == "noop"
+    assert not any("docker update" in c for c in host.calls())
+
+
 def test_failed_command_is_reported(host):
     host.container()
+    host.cpu(100.0)
     (host.root / "update-fails").touch()
     code, line, _ = host.act("throttle_container", {"cpus": 0.25})
     assert (code, line["result"]) == (1, "error")

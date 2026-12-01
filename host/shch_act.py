@@ -31,6 +31,8 @@ DEPLOY_LOCK = ROOT / "run/shch/deploy.lock"
 APP = "shch-app"
 CHAIN = "SHCH-BAN"
 MAX_DETAIL = 500
+CPU_HIGH_PERCENT = 80  # same as detector D-03
+CPU_SAMPLE_MAX_AGE = 45
 
 # Usernames are chosen by the attacker and may contain "from 1.2.3.4 port 22",
 # so the address is taken from the end of the line only.
@@ -132,10 +134,35 @@ def restart_container(_: dict) -> tuple[str, str]:
     return "ok", "restarted"
 
 
+def read_events() -> list[dict]:
+    """Events for the app container, oldest first, with a numeric time added."""
+    events = []
+    for path in (EVENTS_LOG.with_name(EVENTS_LOG.name + ".1"), EVENTS_LOG):
+        if not path.exists():
+            continue
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                event = json.loads(line)
+                if event["container"] == APP:
+                    events.append({**event, "time": datetime.fromisoformat(event["ts"]).timestamp()})
+            except (ValueError, KeyError, TypeError):
+                continue
+    return events
+
+
+def reset_time() -> float:
+    return float(RESET_MARK.read_text()) if RESET_MARK.exists() else 0.0
+
+
 def throttle_container(params: dict) -> tuple[str, str]:
     info = inspect()
     if not info:
         return "noop", "container not found"
+    # The alarm can outlast the load, so look at the latest sample.
+    since = max(time.time() - CPU_SAMPLE_MAX_AGE, reset_time())
+    samples = [e["cpuPctOfLimit"] for e in read_events() if e["event"] == "cpu" and e["time"] >= since]
+    if not samples or samples[-1] <= CPU_HIGH_PERCENT:
+        return "noop", "cpu is not high now"
     current = (info["HostConfig"].get("NanoCpus") or 0) / 1e9
     if current and current <= params["cpus"]:
         return "noop", f"already limited to {current:g}"
@@ -144,21 +171,8 @@ def throttle_container(params: dict) -> tuple[str, str]:
 
 
 def recent_crashes(window: int) -> int:
-    since = time.time() - window
-    if RESET_MARK.exists():
-        since = max(since, float(RESET_MARK.read_text()))
-    count = 0
-    for path in (EVENTS_LOG.with_name(EVENTS_LOG.name + ".1"), EVENTS_LOG):
-        if not path.exists():
-            continue
-        for line in path.read_text(errors="replace").splitlines():
-            try:
-                event = json.loads(line)
-                if event["event"] == "die" and event["container"] == APP:
-                    count += datetime.fromisoformat(event["ts"]).timestamp() >= since
-            except (ValueError, KeyError, TypeError):
-                continue
-    return count
+    since = max(time.time() - window, reset_time())
+    return sum(e["event"] == "die" and e["time"] >= since for e in read_events())
 
 
 def quarantine_container(params: dict) -> tuple[str, str]:

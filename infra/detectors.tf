@@ -36,6 +36,9 @@ resource "aws_cloudwatch_log_metric_filter" "detector" {
     namespace = "SHCH"
     name      = each.key
     value     = "1"
+    # Without zeros between events the metric has gaps, and CloudWatch then
+    # keeps an alarm on by looking back at old datapoints.
+    default_value = "0"
   }
 }
 
