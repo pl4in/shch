@@ -1,0 +1,4 @@
+*
+!requirements.txt
+!shch_app/
+**/__pycache__

@@ -1,0 +1,15 @@
+# Terraform state can hold secrets: never commit it
+*.tfstate
+*.tfstate.*
+*.tfvars
+.terraform/
+crash.log
+
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Credentials
+.env
+*.pem
+*.key

@@ -1,0 +1,3 @@
+fastapi
+annotated-doc==0.0.4
+uvicorn
