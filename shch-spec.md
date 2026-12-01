@@ -6,7 +6,7 @@
 **Course:** CSSF4017P PBL Assignment 2  
 **Main track:** E (Unit V: virtualization and cloud security)  
 **Secondary track:** A (Unit I: OS monitoring, hardening, recovery)  
-**Spec version:** 0.3 (see Changelog)  
+**Spec version:** 0.4 (see Changelog)  
 
 ## Context
 
@@ -18,7 +18,8 @@
 - Response policy (detector to action mapping) lives in `rules/rules.yaml`, validated in CI, deployed to SSM Parameter Store by the pipeline.
 - Detectors (log patterns and alarm thresholds) live in Terraform. Changing a detector needs `terraform apply`. Changing a response does not.
 - Attack simulations run only against the operator's own instance from the operator's own machine.
-- Public artifact: a static, sanitized status page on GitHub Pages. The instance itself has no public inbound ports.
+- Public artifact: a static, sanitized live status page on GitHub Pages, refreshed from AWS about every 5 minutes and archived at teardown. The instance itself has no public inbound ports.
+- Submission: slides, report, and the status page as the deployment link.
 - The GitHub repository is public (needed for Pages on a free plan and for unauthenticated image pulls). Workflow logs are therefore public too (NFR-7).
 - App images live in GHCR as a public package, `ghcr.io/<owner>/shch-app`. The instance pulls without credentials.
 - Host provisioning: `user_data` installs packages only. SSM document `shch-install` installs everything under `host/` from a pinned commit of the public repo.
@@ -79,8 +80,8 @@ bench/              measure.py
 - FR-2: CI MUST build the app image and run Trivy, and MUST fail on any CRITICAL or HIGH finding that has a fix available. On push to `main` only, after all checks pass, CI MUST push that same scanned image to GHCR tagged with the commit SHA.
 - FR-3: CI MUST run Checkov on `infra/` and MUST fail on any unsuppressed finding. Each suppression MUST carry an inline justification comment. Suppressions are expected for checks that demand resources forbidden by NFR-4 (for example customer-managed KMS keys).
 - FR-4: CI MUST run Semgrep with rulesets `p/python` and `p/dockerfile` on `app/` and MUST fail on any ERROR-severity finding.
-- FR-5: All workflows MUST authenticate to AWS through GitHub OIDC. Static AWS access keys MUST NOT exist in the repo, GitHub secrets, or IAM. Each IAM role trust policy MUST restrict `sub` to this repository and, for the deploy role, to `refs/heads/main`.
-- FR-6: The deploy workflow MUST be triggered by `workflow_run` of CI and MUST proceed only when `conclusion == success`, `event == push`, `head_branch == main`, and `head_repository` equals this repository. It MUST check out `head_sha`. (With `workflow_run` the OIDC subject is always `main`, so the trust policy alone does not prevent deploying another branch's code.) It MUST:
+- FR-5: All workflows MUST authenticate to AWS through GitHub OIDC. Static AWS access keys MUST NOT exist in the repo, GitHub secrets, or IAM. Each GitHub role trust policy MUST match `sub` exactly (no wildcards) to this repository's `refs/heads/main`, in GitHub's immutable format `repo:<owner>@<owner_id>/<name>@<repo_id>:ref:refs/heads/main`. CI needs no AWS access and has no role.
+- FR-6: The deploy workflow MUST run only while repository variable `DEPLOY_ENABLED` is `true` (off when no stack exists). It MUST be triggered by `workflow_run` of CI and MUST proceed only when `conclusion == success`, `event == push`, `head_branch == main`, and `head_repository` equals this repository. It MUST check out `head_sha`. (With `workflow_run` the OIDC subject is always `main`, so the trust policy alone does not prevent deploying another branch's code.) It MUST:
   1. Resolve the image tag `head_sha` to a digest and read the running digest from `/shch/app/current_digest`.
   2. Run SSM document `shch-install` with `head_sha`, then `shch-deploy` with the new digest, which pulls by digest, starts the container, and smoke-tests `http://127.0.0.1:8080/healthz` on the host (HTTP 200 within 60 s).
   3. On success, write the old digest to `/shch/app/prev_digest`, then the new digest to `/shch/app/current_digest`.
@@ -129,7 +130,12 @@ bench/              measure.py
   - `unhealthy.sh` MUST send SIGUSR1 to that PID (FR-37).
   - `reset.sh` MUST run before each run: call SSM document `shch-reset` (remove SHCH bans, recreate `shch-app` from the current digest at 0.5 CPU, record the reset time), delete cooldown items, and wait until all five alarms are `OK`.
 - FR-29: `bench/measure.py` MUST compute, per run, `t_detect` (`alarmTs`) and `t_remediate` (`doneTs`) minus `t_start`, both from the first non-suppressed ActionRecord for that scenario after `t_start`, and output a CSV. `describe-alarms` MUST NOT be used as the source because it holds only the latest state change.
-- FR-30: A scheduled workflow (`status.yml`, every 60 min) MUST read DynamoDB through a read-only OIDC role, sanitize the records, and publish `status.json` and a static `index.html` to GitHub Pages.
+- FR-30: A scheduled workflow (`status.yml`, every 5 min, also runnable by hand, only while repository variable `STATUS_ENABLED` is `true`) MUST read DynamoDB, alarm states and metrics through a read-only OIDC role, sanitize them, and publish `status.json` and a static `index.html` to GitHub Pages. The page MUST:
+  - Show container health and last heartbeat, the five detector states, 24 h of container CPU, recent actions with latency, and the benchmark results.
+  - Show the age of the data and mark it stale after 20 min, so old data is never presented as live. GitHub may delay scheduled runs.
+  - Be read-only, with no control that triggers an attack or action.
+  - Support `state = archived`, published by hand before `terraform destroy` and kept afterwards.
+- FR-38: Terraform MUST create metric filters for the `heartbeat` event (value `appHealthy`) and for `cpu` events (value `cpuPctOfLimit`), used by the status page and dashboard.
 - FR-31: All taggable AWS resources MUST carry tag `Project=shch`. `terraform destroy` MUST remove every resource, including log groups, the DynamoDB table, and SSM parameters. Terraform MUST therefore create every SSM parameter (initial value `none`, `ignore_changes = [value]` for those the pipeline updates) and the log group `/aws/lambda/shch-remediator`.
 - FR-32: Terraform MUST create an AWS Budget alert (zero-spend or $1 threshold) before any billable resource, enforced with `depends_on` from the EC2 instance.
 - FR-33: Each detector alarm with an ATT&CK mapping MUST carry it as resource tag `Attack`: D-01 `T1110.001`, D-05 `T1098 T1548.003` (account manipulation, sudoers abuse).
@@ -139,12 +145,12 @@ bench/              measure.py
 
 - NFR-1 (latency): For each scenario, p95 of `t_remediate - t_start` MUST be at most 300 s over 10 runs.
 - NFR-2 (attack surface): `aws ec2 describe-security-groups` on the instance SG MUST show zero ingress rules in the default configuration.
-- NFR-3 (credentials): Gitleaks MUST report zero findings on the full history of `main`. Deliberate-failure branches (AC-1) MUST never be merged and MUST be deleted after evidence capture. The account MUST contain zero IAM users created by this project.
-- NFR-4 (cost): The stack MUST NOT create NAT gateways, customer-managed KMS keys, load balancers, VPC interface endpoints, or RDS instances. Total credit usage MUST stay under $25. The stack SHOULD run for 30 days or less.
+- NFR-3 (credentials): Gitleaks MUST report zero findings on the full history of `main`. Deliberate-failure branches (AC-1) MUST never be merged and MUST be deleted after evidence capture. Terraform MUST create zero IAM users. One operator IAM user MAY be created by hand, with MFA and no access keys, used only through `aws login` short-lived credentials and deleted after teardown.
+- NFR-4 (cost): The stack MUST NOT create NAT gateways, customer-managed KMS keys, load balancers, VPC interface endpoints, or RDS instances. Total credit usage MUST stay under $25. The stack SHOULD run for 30 days or less in total. Development sessions SHOULD destroy it afterwards, and the final run SHOULD stay up until marking.
 - NFR-5 (memory): Steady-state host memory use MUST be at most 700 MiB (`free -m`, 10 min average).
 - NFR-6 (disk): Root volume usage MUST stay below 60% during all simulations.
 - NFR-7 (disclosure): The published `status.json` and `index.html` MUST NOT contain AWS account IDs, instance IDs, ARNs, or full IP addresses. CI MUST regex-check for `\b\d{12}\b`, `\bi-[0-9a-f]{8,17}\b`, `arn:aws`, and IPv4 patterns. Workflows MUST mask role ARNs, the account ID, and the instance ID in logs (`::add-mask::` or GitHub secrets).
-- NFR-8 (least privilege): No project role may use `Resource: "*"` except for actions without resource-level scoping here: `ssm:GetCommandInvocation` (Lambda, deploy), `cloudwatch:DescribeAlarms` (Lambda), and `logs:DescribeLogGroups` (instance). AWS-managed `AmazonSSMManagedInstanceCore` is exempt. The deploy role MUST allow only: `ssm:SendCommand` on documents `shch-install` and `shch-deploy` and on instances tagged `Project=shch` (never `AWS-RunShellScript`), `ssm:GetCommandInvocation`, `ssm:GetParameter` on `/shch/*`, and `ssm:PutParameter` on `/shch/rules`, `/shch/app/current_digest`, `/shch/app/prev_digest`.
+- NFR-8 (least privilege): No project role may use `Resource: "*"` except for actions without resource-level scoping here: `ssm:GetCommandInvocation` (Lambda, deploy), `cloudwatch:DescribeAlarms` (Lambda, status), `cloudwatch:GetMetricData` (status), and `logs:DescribeLogGroups` (instance). AWS-managed `AmazonSSMManagedInstanceCore` is exempt. The deploy role MUST allow only: `ssm:SendCommand` on documents `shch-install` and `shch-deploy` and on instances tagged `Project=shch` (never `AWS-RunShellScript`), `ssm:GetCommandInvocation`, `ssm:GetParameter` on `/shch/*`, and `ssm:PutParameter` on `/shch/rules`, `/shch/app/current_digest`, `/shch/app/prev_digest`.
 - NFR-9 (reproducibility): A fresh `terraform apply` followed by a `main` push MUST produce a working stack with no console steps, in under 20 minutes. Excluded one-time setup: GitHub secrets, enabling Pages, making the GHCR package public, confirming the SNS email, and importing the Session Manager document (EC-16).
 - NFR-10 (supply chain): Every third-party GitHub Action MUST be pinned to a full commit SHA. The Docker base image and all scanner images MUST be pinned by digest, and Python dependencies by hash. Newly adopted dependency versions SHOULD be at least 14 days old unless they fix a vulnerability.
 
@@ -239,6 +245,11 @@ bench/              measure.py
 - Given the status workflow has run
 - When `status.json` is scanned with the NFR-7 regexes
 - Then there are zero matches
+
+### AC-32: Status page is live and honest about age (FR-30, FR-38)
+- Given the stack is running and the status workflow has run
+- When a container CPU change or alarm occurs and the workflow runs again
+- Then the page shows the new value, and when no run has happened for 20 min it is marked stale
 
 ### AC-19: Clean teardown (FR-31)
 - Given `terraform destroy` has completed
@@ -404,7 +415,11 @@ rules:
 ```ts
 // GET https://<user>.github.io/<repo>/status.json  (static file)
 interface StatusFile {
+  state: "live" | "archived";
   generatedAt: string;            // ISO 8601 UTC
+  health: { appHealthy: boolean | null; lastHeartbeat: string | null };
+  detectors: { name: string; state: "OK" | "ALARM" | "INSUFFICIENT_DATA" }[];
+  cpu24h: { ts: string; pctOfLimit: number }[];   // 5 min averages
   last24h: { ruleId: string; action: string; count: number; suppressed: number }[];
   recent: {
     ts: string; ruleId: string; action: string;
@@ -412,6 +427,10 @@ interface StatusFile {
     target: string;               // container name or "host"; IPs masked as a.b.x.x
     latencySec: number;
   }[];                            // max 50 entries
+  results: {                      // from bench/measure.py, empty until step 6
+    scenario: string; runs: number;
+    detectP50: number; detectP95: number; remediateP50: number; remediateP95: number;
+  }[];
 }
 ```
 
@@ -457,6 +476,7 @@ All alarms: 1 evaluation period, 1 datapoint, `treat_missing_data = notBreaching
 | container | string | Container name. Absent for `heartbeat` and `daemon_unreachable` |
 | exitCode | number | `die` and `die_planned` only |
 | status | string | `health_status` only: `healthy` or `unhealthy` |
+| appHealthy | number | `heartbeat` only: 1 when `shch-app` is running and healthy, otherwise 0 |
 | cpuPctOfLimit | number | `cpu` only, 0 to 100+ (container CPU % divided by its `--cpus` limit) |
 
 ### ActionLogLine (JSON line in `actions.jsonl`)
@@ -485,9 +505,8 @@ All alarms: 1 evaluation period, 1 datapoint, `treat_missing_data = notBreaching
 |---|---|---|
 | shch-instance | ec2.amazonaws.com | SSM core, log writes to `/shch/*` (agent and session logs), logs:DescribeLogGroups |
 | shch-lambda | lambda.amazonaws.com | ssm:GetParameter `/shch/rules`, ssm:SendCommand on `shch-act` + tagged instance, ssm:GetCommandInvocation, cloudwatch:DescribeAlarms, logs:CreateLogStream/PutLogEvents on its own log group, dynamodb:PutItem/UpdateItem on table, SNS publish on topic |
-| shch-gha-ci | OIDC, repo, any ref | Read-only (no SendCommand) |
 | shch-gha-deploy | OIDC, repo, `refs/heads/main` | Per NFR-8 |
-| shch-gha-status | OIDC, repo, `refs/heads/main` | dynamodb:Scan/Query on `shch-actions` |
+| shch-gha-status | OIDC, repo, `refs/heads/main` | dynamodb:Scan/Query on `shch-actions`, cloudwatch:DescribeAlarms, cloudwatch:GetMetricData |
 
 ## Out of Scope
 
@@ -505,11 +524,11 @@ All alarms: 1 evaluation period, 1 datapoint, `treat_missing_data = notBreaching
 
 1. `app/` plus Dockerfile plus `ci.yml` (FR-1 to FR-4, FR-37). Prove AC-1 to AC-3, AC-20 with deliberate failures (AC-3 uses a throwaway Terraform file, as `infra/` is built in step 2). Confirm the GHCR package is public.
 2. `infra/` base: budget, VPC, SG, EC2, instance profile, Session Manager logging (FR-9 to FR-13, FR-32). Prove AC-8, AC-9, AC-24.
-3. OIDC provider, CI/deploy roles, SSM parameters and documents, `deploy.yml` with smoke test and rollback (FR-5 to FR-8, FR-36). Prove AC-4 to AC-7, AC-21 (the sshd config arrives through `shch-install`), AC-31.
+3. OIDC provider, deploy role, SSM parameters and documents, `deploy.yml` with smoke test and rollback (FR-5 to FR-8, FR-36). Prove AC-4 to AC-7, AC-21 (the sshd config arrives through `shch-install`), AC-31.
 4. Host agents: auditd rules, CloudWatch agent, `shch-watch` (FR-14 to FR-16). Prove AC-10.
-5. Detectors, EventBridge, Lambda, DynamoDB, `shch-act` (FR-17 to FR-27, FR-33, FR-35). Prove AC-11 to AC-17, AC-22, AC-25, AC-27 to AC-30.
+5. Detectors, EventBridge, Lambda, DynamoDB, `shch-act` (FR-17 to FR-27, FR-33, FR-35, FR-38). Prove AC-11 to AC-17, AC-22, AC-25, AC-27 to AC-30.
 6. `sim/`, `reset.sh` and `bench/` runs, 10 per scenario (FR-28, FR-29, NFR-1). Prove AC-23.
-7. `status.yml` and GitHub Pages (FR-30). Prove AC-18.
+7. `status.yml` and GitHub Pages (FR-30). Prove AC-18, AC-32.
 8. Capture all evidence, then `terraform destroy` (FR-31). Prove AC-19.
 
 Stretch (SHOULD/MAY): FR-27 SNS delivery, FR-34 (AC-26), EC-3 heartbeat alarm.
@@ -529,6 +548,12 @@ Stretch (SHOULD/MAY): FR-27 SNS delivery, FR-34 (AC-26), EC-3 heartbeat alarm.
 | Threat table | STRIDE rows per component | 4 Design and Methodology |
 
 ## Changelog
+
+### 0.4 (2026-12-02)
+
+- Live status page: 5 min refresh, health, detector states, CPU, results, staleness, archive mode (FR-30, FR-38, AC-32).
+- Immutable OIDC subject; removed the unused CI role; deploy and status switches.
+- NFR-3 allows one hand-made operator user without access keys.
 
 ### 0.3 (2026-12-01)
 
