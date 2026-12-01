@@ -6,7 +6,7 @@
 **Course:** CSSF4017P PBL Assignment 2  
 **Main track:** E (Unit V: virtualization and cloud security)  
 **Secondary track:** A (Unit I: OS monitoring, hardening, recovery)  
-**Spec version:** 0.4 (see Changelog)  
+**Spec version:** 0.5 (see Changelog)  
 
 ## Context
 
@@ -100,8 +100,8 @@ bench/              measure.py
 
 ### Logging and detection
 
-- FR-15: The CloudWatch agent MUST ship `/var/log/auth.log` to `/shch/auth`, `/var/log/audit/audit.log` to `/shch/audit`, `/var/log/shch/docker-events.jsonl` to `/shch/docker`, and `/var/log/shch/actions.jsonl` to `/shch/actions`. Every log group MUST have 7-day retention.
-- FR-16: `shch-watch` MUST emit one JSON line per Docker event of types `die`, `restart`, `health_status`, one `cpu` sample per container every 15 s, and one `heartbeat` every 60 s, using the schema in Data Models (`ContainerEvent`).
+- FR-15: The CloudWatch agent MUST be a pinned version whose SHA-256 is checked at install, recorded after verifying Amazon's signature. It MUST ship `/var/log/auth.log` to `/shch/auth`, `/var/log/audit/audit.log` to `/shch/audit`, `/var/log/shch/docker-events.jsonl` to `/shch/docker`, and `/var/log/shch/actions.jsonl` to `/shch/actions`. Every log group MUST have 7-day retention.
+- FR-16: `shch-watch` MUST emit one JSON line per Docker event of types `die`, `restart`, `health_status` for container `shch-app` (other containers are ignored, so a helper container exiting is not a crash), one `cpu` sample every 15 s, and one `heartbeat` every 60 s, using the schema in Data Models (`ContainerEvent`).
   - While a container stays unhealthy it MUST re-emit `health_status`/`unhealthy` every 30 s, because Docker reports only the transition.
   - While `/run/shch/maintenance` exists and is under 300 s old, it MUST emit `die_planned` instead of `die`. `shch-deploy` and `shch-reset` MUST create that file before touching the container and remove it at least 10 s after.
 - FR-17: Terraform MUST create one metric filter and one alarm per detector D-01 to D-05 (table in Data Models). Alarm names MUST follow `shch-<detector>`.
@@ -145,7 +145,7 @@ bench/              measure.py
 
 - NFR-1 (latency): For each scenario, p95 of `t_remediate - t_start` MUST be at most 300 s over 10 runs.
 - NFR-2 (attack surface): `aws ec2 describe-security-groups` on the instance SG MUST show zero ingress rules in the default configuration.
-- NFR-3 (credentials): Gitleaks MUST report zero findings on the full history of `main`. Deliberate-failure branches (AC-1) MUST never be merged and MUST be deleted after evidence capture. Terraform MUST create zero IAM users. One operator IAM user MAY be created by hand, with MFA and no access keys, used only through `aws login` short-lived credentials and deleted after teardown.
+- NFR-3 (credentials): Gitleaks MUST report zero findings on the full history of `main`. Deliberate-failure branches (AC-1) MUST never be merged and MUST be deleted after evidence capture. Terraform MUST create zero IAM users. One operator IAM user MAY be created by hand, with no access keys, used only through `aws login` short-lived credentials and deleted after teardown. It SHOULD have MFA.
 - NFR-4 (cost): The stack MUST NOT create NAT gateways, customer-managed KMS keys, load balancers, VPC interface endpoints, or RDS instances. Total credit usage MUST stay under $25. The stack SHOULD run for 30 days or less in total. Development sessions SHOULD destroy it afterwards, and the final run SHOULD stay up until marking.
 - NFR-5 (memory): Steady-state host memory use MUST be at most 700 MiB (`free -m`, 10 min average).
 - NFR-6 (disk): Root volume usage MUST stay below 60% during all simulations.
@@ -548,6 +548,10 @@ Stretch (SHOULD/MAY): FR-27 SNS delivery, FR-34 (AC-26), EC-3 heartbeat alarm.
 | Threat table | STRIDE rows per component | 4 Design and Methodology |
 
 ## Changelog
+
+### 0.5 (2026-12-02)
+
+- FR-16 limited to `shch-app`; FR-15 pins the CloudWatch agent; NFR-3 makes operator MFA a SHOULD.
 
 ### 0.4 (2026-12-02)
 
