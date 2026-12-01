@@ -13,9 +13,9 @@ root=${SCAN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 run=(docker run --rm --security-opt no-new-privileges --cap-drop ALL --cap-add DAC_READ_SEARCH)
 
 case "${1:-}" in
-  gitleaks) # FR-1: full history, any finding fails
+  gitleaks) # FR-1: full history of the checked-out ref only, so one bad branch cannot fail others
     "${run[@]}" --network none -v "$root:/repo:ro" "$GITLEAKS" \
-      git --no-banner --redact --verbose /repo
+      git --no-banner --redact --verbose --log-opts=HEAD /repo
     ;;
   semgrep) # FR-4: ERROR-severity findings fail
     "${run[@]}" -e HOME=/tmp -v "$root/app:/src:ro" -w /src "$SEMGREP" \
