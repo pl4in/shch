@@ -6,13 +6,14 @@
 **Course:** CSSF4017P PBL Assignment 2  
 **Main track:** E (Unit V: virtualization and cloud security)  
 **Secondary track:** A (Unit I: OS monitoring, hardening, recovery)  
-**Spec version:** 0.2 (see Changelog)  
+**Spec version:** 0.3 (see Changelog)  
 
 ## Context
 
 - Single EC2 instance (Ubuntu 24.04 LTS, t3.micro, 1 GiB RAM) running Docker with one application container.
 - AWS account on the Free plan (credit-based, no card charge). Region default `ap-south-1`, set by Terraform variable.
 - All infrastructure is Terraform. Applied manually by the operator from a laptop. CI does not hold IAM-write permissions.
+- Terraform state stays on that laptop, with a private backup. It can hold sensitive values and MUST NOT be committed.
 - Detection is log-driven: host logs go to CloudWatch Logs, metric filters raise alarms, EventBridge invokes a Lambda, the Lambda runs a remediation script on the host through SSM Run Command.
 - Response policy (detector to action mapping) lives in `rules/rules.yaml`, validated in CI, deployed to SSM Parameter Store by the pipeline.
 - Detectors (log patterns and alarm thresholds) live in Terraform. Changing a detector needs `terraform apply`. Changing a response does not.
@@ -60,6 +61,7 @@ Lambda --SendCommand shch-act--> EC2 --writes--> /var/log/shch/actions.jsonl -->
 
 ```
 app/                FastAPI app, Dockerfile, tests/
+ci/                 scan.sh, the scanner gates shared by CI and local runs
 infra/              Terraform (vpc, ec2, iam, oidc, logs, detectors, lambda, dynamodb, budget, ssm documents)
 host/               shch-watch, shch-act, shch-deploy, shch-reset, install.sh, auditd.rules, cwagent.json, sshd_config.d/
 lambda/             remediator.py, tests/
@@ -73,7 +75,7 @@ bench/              measure.py
 
 ### Pipeline
 
-- FR-1: CI MUST run Gitleaks on every push and pull request and MUST fail on any finding.
+- FR-1: CI MUST run Gitleaks on the full history of the checked-out ref on every push and pull request, and MUST fail on any finding.
 - FR-2: CI MUST build the app image and run Trivy, and MUST fail on any CRITICAL or HIGH finding that has a fix available. On push to `main` only, after all checks pass, CI MUST push that same scanned image to GHCR tagged with the commit SHA.
 - FR-3: CI MUST run Checkov on `infra/` and MUST fail on any unsuppressed finding. Each suppression MUST carry an inline justification comment. Suppressions are expected for checks that demand resources forbidden by NFR-4 (for example customer-managed KMS keys).
 - FR-4: CI MUST run Semgrep with rulesets `p/python` and `p/dockerfile` on `app/` and MUST fail on any ERROR-severity finding.
@@ -144,12 +146,12 @@ bench/              measure.py
 - NFR-7 (disclosure): The published `status.json` and `index.html` MUST NOT contain AWS account IDs, instance IDs, ARNs, or full IP addresses. CI MUST regex-check for `\b\d{12}\b`, `\bi-[0-9a-f]{8,17}\b`, `arn:aws`, and IPv4 patterns. Workflows MUST mask role ARNs, the account ID, and the instance ID in logs (`::add-mask::` or GitHub secrets).
 - NFR-8 (least privilege): No project role may use `Resource: "*"` except for actions without resource-level scoping here: `ssm:GetCommandInvocation` (Lambda, deploy), `cloudwatch:DescribeAlarms` (Lambda), and `logs:DescribeLogGroups` (instance). AWS-managed `AmazonSSMManagedInstanceCore` is exempt. The deploy role MUST allow only: `ssm:SendCommand` on documents `shch-install` and `shch-deploy` and on instances tagged `Project=shch` (never `AWS-RunShellScript`), `ssm:GetCommandInvocation`, `ssm:GetParameter` on `/shch/*`, and `ssm:PutParameter` on `/shch/rules`, `/shch/app/current_digest`, `/shch/app/prev_digest`.
 - NFR-9 (reproducibility): A fresh `terraform apply` followed by a `main` push MUST produce a working stack with no console steps, in under 20 minutes. Excluded one-time setup: GitHub secrets, enabling Pages, making the GHCR package public, confirming the SNS email, and importing the Session Manager document (EC-16).
-- NFR-10 (supply chain): Every third-party GitHub Action MUST be pinned to a full commit SHA. The Docker base image MUST be pinned by digest.
+- NFR-10 (supply chain): Every third-party GitHub Action MUST be pinned to a full commit SHA. The Docker base image and all scanner images MUST be pinned by digest, and Python dependencies by hash. Newly adopted dependency versions SHOULD be at least 14 days old unless they fix a vulnerability.
 
 ## Acceptance Criteria
 
 ### AC-1: Secret blocked in CI (FR-1)
-- Given a throwaway branch (no pull request, never merged) with a realistic fake AWS key committed in `app/config.py`. AWS's documented `EXAMPLE` key is allowlisted by Gitleaks and MUST NOT be used
+- Given a throwaway branch (no pull request, never merged) with a randomly generated fake AWS key ID committed in `app/config.py`. Only the key ID is used, because GitHub push protection blocks a key ID and secret pair before CI can run. AWS's documented `EXAMPLE` key is allowlisted by Gitleaks and MUST NOT be used
 - When the CI workflow runs
 - Then the Gitleaks job fails and the workflow status is failed
 
@@ -501,7 +503,7 @@ All alarms: 1 evaluation period, 1 datapoint, `treat_missing_data = notBreaching
 
 ## Build Order
 
-1. `app/` plus Dockerfile plus `ci.yml` (FR-1 to FR-4, FR-37). Prove AC-1 to AC-3, AC-20 with deliberate failures. Make the GHCR package public.
+1. `app/` plus Dockerfile plus `ci.yml` (FR-1 to FR-4, FR-37). Prove AC-1 to AC-3, AC-20 with deliberate failures (AC-3 uses a throwaway Terraform file, as `infra/` is built in step 2). Confirm the GHCR package is public.
 2. `infra/` base: budget, VPC, SG, EC2, instance profile, Session Manager logging (FR-9 to FR-13, FR-32). Prove AC-8, AC-9, AC-24.
 3. OIDC provider, CI/deploy roles, SSM parameters and documents, `deploy.yml` with smoke test and rollback (FR-5 to FR-8, FR-36). Prove AC-4 to AC-7, AC-21 (the sshd config arrives through `shch-install`), AC-31.
 4. Host agents: auditd rules, CloudWatch agent, `shch-watch` (FR-14 to FR-16). Prove AC-10.
@@ -527,6 +529,11 @@ Stretch (SHOULD/MAY): FR-27 SNS delivery, FR-34 (AC-26), EC-3 heartbeat alarm.
 | Threat table | STRIDE rows per component | 4 Design and Methodology |
 
 ## Changelog
+
+### 0.3 (2026-12-01)
+
+- Added Terraform state location, `ci/`, dependency pinning and cooldown.
+- Clarified FR-1 (checked-out ref), AC-1 (key ID only) and AC-3 (throwaway file in step 1).
 
 ### 0.2 (2026-12-01)
 
