@@ -103,6 +103,27 @@ run "only_main_can_assume_deploy" {
   }
 }
 
+run "events_route_only_the_five_detectors" {
+  command = plan
+
+  assert {
+    condition = toset(jsondecode(aws_cloudwatch_event_rule.alarm.event_pattern).detail.alarmName) == toset([
+      "shch-ssh_auth_fail", "shch-container_die", "shch-container_cpu", "shch-container_unhealthy", "shch-sensitive_file_change",
+    ])
+    error_message = "EventBridge must route exactly the five detectors (FR-18)."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.detector["ssh_auth_fail"].tags.Attack == "T1110.001" && aws_cloudwatch_metric_alarm.detector["sensitive_file_change"].tags.Attack == "T1098 T1548.003"
+    error_message = "ATT&CK tags are required (FR-33)."
+  }
+
+  assert {
+    condition     = toset(keys(local.detectors)) == toset([for r in yamldecode(file("../rules/rules.yaml")).rules : r.detector])
+    error_message = "Every detector needs a rule, and the reverse."
+  }
+}
+
 run "subject_rejects_wildcards" {
   command = plan
 
@@ -111,4 +132,26 @@ run "subject_rejects_wildcards" {
   }
 
   expect_failures = [var.github_repository_subject]
+}
+
+run "notifications_are_optional" {
+  command = plan
+
+  assert {
+    condition     = length(aws_sns_topic.alerts) == 0 && length(aws_cloudwatch_metric_alarm.agent_silent) == 0
+    error_message = "Nothing is notified unless an address is set (FR-27)."
+  }
+}
+
+run "notifications_can_be_enabled" {
+  command = plan
+
+  variables {
+    notify_email = "alerts@example.invalid"
+  }
+
+  assert {
+    condition     = length(aws_sns_topic.alerts) == 1 && length(aws_cloudwatch_metric_alarm.agent_silent) == 1
+    error_message = "Setting an address must create the topic and heartbeat alarm."
+  }
 }

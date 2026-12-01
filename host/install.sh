@@ -5,7 +5,7 @@ commit=${1:?usage: install.sh COMMIT}
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid commit" >&2; exit 2; }
 src=$(cd "$(dirname "$0")" && pwd)
 
-for tool in docker auditctl augenrules curl flock python3; do
+for tool in docker auditctl augenrules curl flock python3 iptables systemd-run; do
   command -v "$tool" >/dev/null || { echo "missing $tool; first boot did not finish" >&2; exit 1; }
 done
 
@@ -25,6 +25,8 @@ put() {
 }
 
 put shch-deploy /usr/local/sbin/shch-deploy 0755 || true
+put shch_act.py /usr/local/sbin/shch-act 0755 || true
+put shch-reset /usr/local/sbin/shch-reset 0755 || true
 put logrotate /etc/logrotate.d/shch || true
 
 # Audit rules load only on change (FR-14).

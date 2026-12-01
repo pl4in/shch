@@ -67,3 +67,10 @@ def test_tag_is_refused(host):
     result, calls = host("ghcr.io/x/y", "latest")
     assert result.returncode == 2
     assert calls == []
+
+
+def test_lock_is_released_even_if_docker_leaves_a_process(host, fake, tmp_path):
+    fake("docker", '[[ "$1" == run ]] && { sleep 20 >/dev/null 2>&1 & }; exit 0')
+    assert host(HEALTHY="1")[0].returncode == 0
+    lock = tmp_path / "run/deploy.lock"
+    assert subprocess.run(["flock", "-n", str(lock), "true"]).returncode == 0

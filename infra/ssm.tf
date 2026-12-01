@@ -75,3 +75,31 @@ resource "aws_ssm_document" "deploy" {
     }]
   })
 }
+
+resource "aws_ssm_document" "reset" {
+  name            = "shch-reset"
+  document_type   = "Command"
+  document_format = "JSON"
+  target_type     = "/AWS::EC2::Instance"
+
+  content = jsonencode({
+    schemaVersion = "2.2"
+    description   = "Return the host to a known state between simulations"
+    parameters = {
+      digest = {
+        type              = "String"
+        description       = "Image digest"
+        allowedPattern    = "^sha256:[0-9a-f]{64}$"
+        interpolationType = "ENV_VAR"
+      }
+    }
+    mainSteps = [{
+      action = "aws:runShellScript"
+      name   = "reset"
+      inputs = {
+        timeoutSeconds = "300"
+        runCommand     = split("\n", templatefile("${path.module}/ssm/reset.sh.tftpl", { image = var.app_image }))
+      }
+    }]
+  })
+}
