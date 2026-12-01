@@ -1,0 +1,9 @@
+## FR-14: writes and attribute changes on sensitive files
+-a always,exit -F arch=b64 -F path=/etc/shadow -F perm=wa -F key=shch_sensitive
+-a always,exit -F arch=b32 -F path=/etc/shadow -F perm=wa -F key=shch_sensitive
+-a always,exit -F arch=b64 -F path=/etc/sudoers -F perm=wa -F key=shch_sensitive
+-a always,exit -F arch=b32 -F path=/etc/sudoers -F perm=wa -F key=shch_sensitive
+-a always,exit -F arch=b64 -F dir=/etc/sudoers.d/ -F perm=wa -F key=shch_sensitive
+-a always,exit -F arch=b32 -F dir=/etc/sudoers.d/ -F perm=wa -F key=shch_sensitive
+-a always,exit -F arch=b64 -F dir=/etc/ssh/sshd_config.d/ -F perm=wa -F key=shch_sensitive
+-a always,exit -F arch=b32 -F dir=/etc/ssh/sshd_config.d/ -F perm=wa -F key=shch_sensitive

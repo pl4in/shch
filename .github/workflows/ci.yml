@@ -108,4 +108,9 @@ jobs:
           docker load -i "$RUNNER_TEMP/image.tar"
           docker tag "shch-app:$GITHUB_SHA" "$target"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$target"
+          # GHCR occasionally fails an upload with "unknown blob".
+          for attempt in 1 2 3; do
+            docker push "$target" && exit 0
+            sleep $((attempt * 10))
+          done
+          exit 1

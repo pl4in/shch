@@ -7,6 +7,18 @@ resource "aws_cloudwatch_log_group" "ssm_sessions" {
   depends_on = [aws_budgets_budget.spend, aws_budgets_budget.credits]
 }
 
+# Written by the CloudWatch agent (FR-15).
+resource "aws_cloudwatch_log_group" "host" {
+  # checkov:skip=CKV_AWS_158: Customer-managed KMS keys are forbidden by NFR-4; logs use CloudWatch's default encryption.
+  # checkov:skip=CKV_AWS_338: FR-15 sets 7-day retention to bound cost.
+  for_each = toset(["/shch/auth", "/shch/audit", "/shch/docker", "/shch/actions"])
+
+  name              = each.value
+  retention_in_days = 7
+
+  depends_on = [aws_budgets_budget.spend, aws_budgets_budget.credits]
+}
+
 # Account-wide Session Manager preferences (FR-13). If this document already
 # exists in the account, import it first (EC-16).
 resource "aws_ssm_document" "session_preferences" {
