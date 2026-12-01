@@ -6,7 +6,7 @@
 **Course:** CSSF4017P PBL Assignment 2  
 **Main track:** E (Unit V: virtualization and cloud security)  
 **Secondary track:** A (Unit I: OS monitoring, hardening, recovery)  
-**Spec version:** 0.6 (see Changelog)  
+**Spec version:** 0.7 (see Changelog)  
 
 ## Context
 
@@ -115,7 +115,7 @@ bench/              measure.py
 - FR-22: `ban_ip` MUST add an `iptables` DROP rule for each source IP with at least `threshold` failures in the last `windowSec` seconds in `auth.log`, and MUST remove it after `banSec` seconds using a transient systemd timer. A failure is a line containing `Invalid user` or `not allowed because not listed in AllowUsers`, the same lines D-01 matches. It MUST skip loopback, RFC 1918 addresses, and any address listed in `/etc/shch/allowlist`, and MUST NOT add a duplicate rule. `windowSec` MUST exceed worst-case detection delay (NFR-1), so the default is 600.
 - FR-23: `quarantine_container` MUST act only if at least `threshold` `die` events occurred in the last `windowSec` seconds and after the last reset. It MUST set `--restart no`, disconnect the container from all networks, stop it, write `/var/lib/shch/quarantine/<ts>/state.json` with `"quarantined": true`, and rename it to `<name>-quarantined-<ts>`. It MUST NOT remove the container. It MUST then verify that no original network remains and the container is stopped, and report an error otherwise. (Docker cannot add a label to an existing container, so the name and state file are the marker.)
 - FR-24: `quarantine_container` MUST save `docker inspect` output, `docker logs`, and a `docker export` tarball to `/var/lib/shch/quarantine/<ts>/`, with a `SHA256SUMS` manifest.
-- FR-25: `throttle_container` MUST set the container CPU limit to `params.cpus` using `docker update`, unless it is already at or below that value. `restart_container` MUST run `docker restart` with a 10 s stop timeout, only if the container is currently unhealthy.
+- FR-25: `throttle_container` MUST set the container CPU limit to `params.cpus` using `docker update`, only if the latest CPU sample (at most 45 s old) is above 80 and the limit is not already at or below that value. `restart_container` MUST run `docker restart` with a 10 s stop timeout, only if the container is currently unhealthy.
 - FR-26: Every `shch-act` invocation MUST append one `ActionLogLine` (Data Models) to `/var/log/shch/actions.jsonl`. When a precondition in FR-22, FR-23 or FR-25 is not met, the result MUST be `noop` with exit code 0. This makes repeated calls safe while an alarm is still clearing.
 - FR-27: For `alert_only`, the Lambda SHOULD publish to an SNS topic with an email subscription. It MAY be log-only if SNS is not configured. The Lambda passes `snsConfigured` in `paramsJson`, and `shch-act` logs `detail = "sns_not_configured"` when false.
 - FR-35: An EventBridge schedule MUST invoke the Lambda every 60 s in sweep mode. The sweep MUST run the FR-19 and FR-20 flow for each D-01 to D-05 alarm currently in `ALARM`, because state-change events do not repeat while an alarm stays in `ALARM`. It MUST skip `alert_only` rules, so one event does not notify twice. A sweep suppressed by cooldown MUST NOT write an ActionRecord. Records MUST carry `trigger` = `event` or `sweep`.
@@ -126,8 +126,8 @@ bench/              measure.py
 
 - FR-28: `sim/` MUST contain one script per scenario (SSH brute force, crash loop, CPU hog, unhealthy container, sensitive-file touch). Each MUST run against the operator's own instance only and MUST write `t_start` (UTC epoch ms) to `sim/runs.csv`.
   - `ssh_bruteforce.sh` MUST use nonexistent usernames, since password authentication is off (FR-11).
-  - `crashloop.sh` MUST send SIGKILL to the container's PID from the host. `docker kill` counts as a manual stop and prevents the restart policy from acting. It MUST wait for the container to be running again between kills.
-  - `unhealthy.sh` MUST send SIGUSR1 to that PID (FR-37).
+  - `crashloop.sh` MUST send SIGKILL to the container's PID from the host, through `systemd-run` (AppArmor refuses signals into a container from SSM's confined shell). `docker kill` counts as a manual stop and prevents the restart policy from acting. It MUST wait for the container to be running again between kills.
+  - `unhealthy.sh` MUST send SIGUSR1 to that PID the same way (FR-37).
   - `reset.sh` MUST run before each run: call SSM document `shch-reset` (remove SHCH bans, recreate `shch-app` from the current digest at 0.5 CPU, record the reset time), delete cooldown items, and wait until all five alarms are `OK`.
 - FR-29: `bench/measure.py` MUST compute, per run, `t_detect` (`alarmTs`) and `t_remediate` (`doneTs`) minus `t_start`, both from the first ActionRecord with `result` `ok` (or `alert_only`) for that scenario after `t_start`, and output a CSV. `describe-alarms` MUST NOT be used as the source because it holds only the latest state change.
 - FR-30: A scheduled workflow (`status.yml`, every 5 min, also runnable by hand, only while repository variable `STATUS_ENABLED` is `true`) MUST read DynamoDB, alarm states and metrics through a read-only OIDC role, sanitize them, and publish `status.json` and a static `index.html` to GitHub Pages. The page MUST:
@@ -466,7 +466,7 @@ interface StatusFile {
 | D-04 `container_unhealthy` | /shch/docker | `{ $.event = "health_status" && $.status = "unhealthy" }` | Sum >= 1 in 60 s | n/a |
 | D-05 `sensitive_file_change` | /shch/audit | `"key=\"shch_sensitive\"" -"type=CONFIG_CHANGE"` | Sum >= 1 in 60 s | T1098, T1548.003 |
 
-All alarms: 1 evaluation period, 1 datapoint, `treat_missing_data = notBreaching` (except `agent_silent`, EC-3).
+Metric filters publish 0 when no event matches, so alarms clear promptly. All alarms: 1 evaluation period, 1 datapoint, `treat_missing_data = notBreaching` (except `agent_silent`, EC-3).
 
 ### ContainerEvent (JSON line in `docker-events.jsonl`)
 
@@ -550,6 +550,10 @@ Stretch (SHOULD/MAY): FR-27 SNS delivery and EC-3 heartbeat alarm, both created 
 | Threat table | STRIDE rows per component | 4 Design and Methodology |
 
 ## Changelog
+
+### 0.7 (2026-12-02)
+
+- From the first AWS run: zero-valued metric datapoints, throttle checks current load, signals through `systemd-run`.
 
 ### 0.6 (2026-12-02)
 
