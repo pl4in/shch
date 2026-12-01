@@ -41,6 +41,16 @@ run "host_is_hardened" {
     condition     = aws_cloudwatch_log_group.ssm_sessions.retention_in_days == 7
     error_message = "Log retention must be 7 days (FR-15)."
   }
+
+  assert {
+    condition     = alltrue([for g in aws_cloudwatch_log_group.host : g.retention_in_days == 7])
+    error_message = "Log retention must be 7 days (FR-15)."
+  }
+
+  assert {
+    condition     = toset([for f in jsondecode(file("../host/cwagent.json")).logs.logs_collected.files.collect_list : f.log_group_name]) == toset(keys(aws_cloudwatch_log_group.host))
+    error_message = "Every group the agent writes to must exist, and the reverse."
+  }
 }
 
 run "lab_opens_one_address_on_ssh" {
