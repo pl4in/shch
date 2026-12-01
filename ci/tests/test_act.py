@@ -132,6 +132,12 @@ def test_too_few_or_too_old_failures(host, count, age):
     assert drop(ATTACKER) not in host.rules()
 
 
+def test_failures_before_a_reset_do_not_count(host):
+    host.failures(9, age=60)
+    (host.root / "var/lib/shch/reset_at").write_text(str(datetime.now().timestamp() - 30))
+    assert host.act("ban_ip", BAN, "host")[1]["result"] == "noop"
+
+
 def test_allowlisted_address(host):
     (host.root / "etc/shch/allowlist").write_text(f"{ATTACKER}  # operator\n")
     host.failures(10)

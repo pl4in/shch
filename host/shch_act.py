@@ -69,7 +69,7 @@ def inspect(name: str = APP) -> dict | None:
 
 
 def ban_ip(params: dict) -> tuple[str, str]:
-    cutoff = time.time() - params["windowSec"]
+    cutoff = max(time.time() - params["windowSec"], reset_time())
     failures: Counter[str] = Counter()
     with AUTH_LOG.open(errors="replace") as log:
         for line in log:
