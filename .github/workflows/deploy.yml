@@ -1,0 +1,60 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  deploy:
+    # With workflow_run the OIDC subject is always main, whatever branch CI ran
+    # on, so these guards are what stop other code from deploying (FR-6).
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Validate rules
+        run: |
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q --no-deps --require-hashes --only-binary :all: -r ci/requirements.txt
+          /tmp/venv/bin/python ci/rules.py --json > "$RUNNER_TEMP/rules.json"
+      - name: Resolve image digest
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/shch-app"
+          digest=$(docker buildx imagetools inspect "$image:$HEAD_SHA" --format '{{.Manifest.Digest}}')
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+      - name: Sign in to AWS
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: ci/aws-login.sh
+      - name: Deploy
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: RULES_JSON="$RUNNER_TEMP/rules.json" ci/deploy.sh

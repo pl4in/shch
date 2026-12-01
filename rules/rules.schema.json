@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SHCH response policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "rules"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    }
+  },
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "detector",
+        "action",
+        "target",
+        "params",
+        "cooldownSec",
+        "enabled"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^R-[0-9]{2}$"
+        },
+        "detector": {
+          "enum": [
+            "ssh_auth_fail",
+            "container_die",
+            "container_cpu",
+            "container_unhealthy",
+            "sensitive_file_change"
+          ]
+        },
+        "action": {
+          "enum": [
+            "ban_ip",
+            "quarantine_container",
+            "throttle_container",
+            "restart_container",
+            "alert_only"
+          ]
+        },
+        "target": {
+          "enum": [
+            "host",
+            "shch-app"
+          ]
+        },
+        "params": {
+          "type": "object"
+        },
+        "cooldownSec": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 3600
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "ban_ip"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "threshold": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "windowSec": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 3600
+                  },
+                  "banSec": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 86400
+                  }
+                },
+                "required": [
+                  "threshold",
+                  "windowSec",
+                  "banSec"
+                ],
+                "additionalProperties": false
+              },
+              "target": {
+                "const": "host"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "quarantine_container"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "threshold": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "windowSec": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 3600
+                  }
+                },
+                "required": [
+                  "threshold",
+                  "windowSec"
+                ],
+                "additionalProperties": false
+              },
+              "target": {
+                "const": "shch-app"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "throttle_container"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "cpus": {
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 0.5
+                  }
+                },
+                "required": [
+                  "cpus"
+                ],
+                "additionalProperties": false
+              },
+              "target": {
+                "const": "shch-app"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "restart_container"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "target": {
+                "const": "shch-app"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "alert_only"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "target": {
+                "const": "host"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

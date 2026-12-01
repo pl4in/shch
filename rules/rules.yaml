@@ -1,0 +1,37 @@
+version: 1
+rules:
+  - id: R-01
+    detector: ssh_auth_fail
+    action: ban_ip
+    target: host
+    params: {threshold: 5, windowSec: 600, banSec: 900}
+    cooldownSec: 300
+    enabled: true
+  - id: R-02
+    detector: container_die
+    action: quarantine_container
+    target: shch-app
+    params: {threshold: 3, windowSec: 600}
+    cooldownSec: 900
+    enabled: true
+  - id: R-03
+    detector: container_cpu
+    action: throttle_container
+    target: shch-app
+    params: {cpus: 0.25}
+    cooldownSec: 300
+    enabled: true
+  - id: R-04
+    detector: container_unhealthy
+    action: restart_container
+    target: shch-app
+    params: {}
+    cooldownSec: 60
+    enabled: true
+  - id: R-05
+    detector: sensitive_file_change
+    action: alert_only
+    target: host
+    params: {}
+    cooldownSec: 60
+    enabled: true
