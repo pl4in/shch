@@ -1,0 +1,50 @@
+#!/bin/bash
+# Deploys IMAGE@DIGEST as shch-app and smoke-tests it. Exits non-zero if the
+# image cannot be pulled, started, or made healthy. Rollback is the caller's job.
+set -euo pipefail
+
+image=${1:?usage: shch-deploy IMAGE DIGEST}
+digest=${2:?usage: shch-deploy IMAGE DIGEST}
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "invalid digest" >&2; exit 2; }
+
+run_dir=${SHCH_RUN_DIR:-/run/shch}
+smoke_seconds=${SHCH_SMOKE_SECONDS:-60}
+settle_seconds=${SHCH_SETTLE_SECONDS:-10}
+name=shch-app
+
+mkdir -p "$run_dir"
+exec 9>"$run_dir/deploy.lock"
+flock -w 120 9 || { echo "another deploy is running" >&2; exit 1; }
+
+# Pull first: a failed pull must leave the running container alone.
+docker pull --quiet "$image@$digest"
+docker network inspect shch-net >/dev/null 2>&1 || docker network create shch-net >/dev/null
+
+# Marks the stop as planned so it does not count as a crash (FR-16).
+touch "$run_dir/maintenance"
+trap 'sleep "$settle_seconds"; rm -f "$run_dir/maintenance"' EXIT
+
+docker rm -f "$name" >/dev/null 2>&1 || true
+
+# FR-8
+docker run -d --name "$name" \
+  --user 10001:10001 --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --memory 256m --cpus 0.5 --pids-limit 100 \
+  --restart unless-stopped \
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
+  -p 127.0.0.1:8080:8080 --network shch-net \
+  "$image@$digest" >/dev/null
+
+deadline=$((SECONDS + smoke_seconds))
+while ((SECONDS < deadline)); do
+  if curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:8080/healthz 2>/dev/null; then
+    echo "healthy $digest"
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "smoke test failed for $digest" >&2
+docker logs --tail 20 "$name" >&2 || true
+exit 1

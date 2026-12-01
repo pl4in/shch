@@ -80,3 +80,25 @@ run "lab_rejects_the_internet" {
 
   expect_failures = [var.ssh_lab_cidr]
 }
+
+run "only_main_can_assume_deploy" {
+  command = plan
+
+  assert {
+    condition = anytrue([
+      for c in data.aws_iam_policy_document.assume_deploy.statement[0].condition :
+      c.test == "StringEquals" && endswith(c.variable, ":sub") && c.values == tolist(["repo:pl4in@31382047/shch@1479407084:ref:refs/heads/main"])
+    ])
+    error_message = "The deploy role must trust only this repository's main branch (FR-5)."
+  }
+}
+
+run "subject_rejects_wildcards" {
+  command = plan
+
+  variables {
+    github_repository_subject = "pl4in@31382047/*"
+  }
+
+  expect_failures = [var.github_repository_subject]
+}

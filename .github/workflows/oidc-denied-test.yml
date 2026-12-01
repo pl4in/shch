@@ -1,0 +1,30 @@
+# Proves AC-5: run it from any branch except main and AWS must refuse the role.
+name: OIDC denied test
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  denied:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-south-1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Request the deploy role
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if ci/aws-login.sh > "$RUNNER_TEMP/out" 2>&1; then
+            echo "::error::AWS granted the deploy role to $GITHUB_REF"
+            exit 1
+          fi
+          grep AccessDenied "$RUNNER_TEMP/out"

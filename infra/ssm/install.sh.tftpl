@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+# Agents too old for ENV_VAR leave this unset, so the command fails closed.
+commit="$${SSM_commit:-}"
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid commit" >&2; exit 2; }
+cloud-init status --wait >/dev/null 2>&1 || true
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 \
+  -o "$work/src.tgz" "https://codeload.github.com/${repository}/tar.gz/$commit"
+mkdir "$work/src"
+tar -xzf "$work/src.tgz" -C "$work/src" --strip-components=1 --no-same-owner
+bash "$work/src/host/install.sh" "$commit"

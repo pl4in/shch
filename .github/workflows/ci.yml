@@ -38,6 +38,12 @@ jobs:
           /tmp/venv/bin/pip install --no-deps --require-hashes --only-binary :all: -r requirements-dev.txt
           /tmp/venv/bin/python -m pytest -q
         working-directory: app
+      - name: Rules and deploy scripts
+        run: |
+          python -m venv /tmp/ci-venv
+          /tmp/ci-venv/bin/pip install --no-deps --require-hashes --only-binary :all: -r ci/requirements.txt
+          /tmp/ci-venv/bin/python ci/rules.py
+          /tmp/ci-venv/bin/python -m pytest -q ci/tests
 
   semgrep:
     runs-on: ubuntu-24.04
