@@ -52,3 +52,20 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
       - uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5.0.0
+
+  # GitHub's scheduler has proven unreliable here, so each run starts the next
+  # one. Setting STATUS_ENABLED to anything but true ends the chain.
+  next:
+    needs: publish
+    if: always() && vars.STATUS_ENABLED == 'true' && github.ref == 'refs/heads/main' && !inputs.archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next update in about 5 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 270
+          gh workflow run status.yml --repo "$GITHUB_REPOSITORY" --ref main
