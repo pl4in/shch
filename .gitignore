@@ -16,3 +16,4 @@ __pycache__/
 
 # Internal design notes stay local
 shch-spec.md
+sim/runs.csv

@@ -1,0 +1,52 @@
+[
+  {
+    "scenario": "crashloop",
+    "runs": 5,
+    "missing": 0,
+    "detectP50": 51.3,
+    "detectP95": 52.8,
+    "remediateP50": 58.8,
+    "remediateP95": 60.6,
+    "remediateMax": 60.6
+  },
+  {
+    "scenario": "cpuhog",
+    "runs": 5,
+    "missing": 0,
+    "detectP50": 154.2,
+    "detectP95": 159.2,
+    "remediateP50": 156.9,
+    "remediateP95": 161.6,
+    "remediateMax": 161.6
+  },
+  {
+    "scenario": "ssh_bruteforce",
+    "runs": 5,
+    "missing": 0,
+    "detectP50": 79.8,
+    "detectP95": 82.1,
+    "remediateP50": 81.2,
+    "remediateP95": 83.5,
+    "remediateMax": 83.5
+  },
+  {
+    "scenario": "unhealthy",
+    "runs": 5,
+    "missing": 0,
+    "detectP50": 62.8,
+    "detectP95": 66.0,
+    "remediateP50": 65.2,
+    "remediateP95": 68.5,
+    "remediateMax": 68.5
+  },
+  {
+    "scenario": "sensitive_touch",
+    "runs": 5,
+    "missing": 0,
+    "detectP50": 41.8,
+    "detectP95": 42.7,
+    "remediateP50": 43.2,
+    "remediateP95": 44.0,
+    "remediateMax": 44.0
+  }
+]

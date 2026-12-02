@@ -50,12 +50,14 @@ def main() -> int:
     records = load_records(saved)
     starts = list(csv.reader((ROOT / "sim/runs.csv").read_text().splitlines()))
     rows = []
-    for scenario, run, start_ms in starts:
+    for index, (scenario, run, start_ms) in enumerate(starts):
         start = int(start_ms) / 1000
+        # A run may only claim a fix that finished before the next run started.
+        end = min((int(s[2]) / 1000 for s in starts[index + 1:]), default=float("inf"))
         match = next(
             (r for r in records
              if r["ruleId"] == RULE[scenario] and r["status"] == "Success"
-             and r.get("result") in DONE and seconds(r["doneTs"]) >= start),
+             and r.get("result") in DONE and start <= seconds(r["doneTs"]) < end),
             None,
         )
         rows.append({
