@@ -22,7 +22,9 @@ env:
 
 jobs:
   publish:
-    if: vars.STATUS_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    # An archive snapshot is allowed after updates are switched off, so the
+    # final snapshot cannot be overwritten by a last live update.
+    if: (vars.STATUS_ENABLED == 'true' || inputs.archive) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
