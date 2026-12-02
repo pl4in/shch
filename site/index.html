@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHCH Status</title>
+<meta name="description" content="Live status of SHCH, a self-healing container host on AWS">
+<style>
+:root{--bg:#f7f8fa;--card:#fff;--text:#15181d;--muted:#5d6673;--line:#e2e5ea;--ok:#147a3d;--okbg:#e5f5ea;--bad:#b3261e;--badbg:#fbe9e7;--warn:#8a5a00;--warnbg:#fff3d6;--accent:#2f6fde;--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SFMono-Regular",Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#171b21;--text:#e8ebef;--muted:#9aa3ae;--line:#2a3039;--ok:#5fd08b;--okbg:#14301f;--bad:#ff8a80;--badbg:#3a1a18;--warn:#f0c14b;--warnbg:#332910;--accent:#79a6ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 var(--font)}
+main{max-width:1040px;margin:0 auto;padding:28px 16px 48px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+h1{font-size:24px;margin:0}h2{font-size:15px;margin:0 0 12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+p.lede{margin:0 0 20px;color:var(--muted);max-width:72ch}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600}
+.ok{color:var(--ok);background:var(--okbg)}.bad{color:var(--bad);background:var(--badbg)}.warn{color:var(--warn);background:var(--warnbg)}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px;min-width:0}
+.det{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}.det:last-child{border:0}
+.kv{display:flex;justify-content:space-between;padding:5px 0}.kv span:first-child{color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:600}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}.scroll{overflow-x:auto}
+code{font:13px var(--mono)}svg{display:block;width:100%;height:150px}
+footer{color:var(--muted);font-size:13px;margin-top:8px}a{color:var(--accent)}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px}.flow b{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 9px;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<header><h1>SHCH status</h1><span id="freshness" class="pill warn">Loading…</span></header>
+<p class="lede">A single cloud host that detects attacks and failures from its own logs and fixes them automatically. This page is read-only and refreshes from AWS about every 5 minutes; IP addresses and account details are never published.</p>
+<div class="flow" aria-label="How it works"><b>Host logs</b>→<b>CloudWatch alarm</b>→<b>EventBridge</b>→<b>Lambda</b>→<b>SSM command</b>→<b>Fix on host</b></div>
+<div class="grid" style="margin-top:16px">
+<section><h2>Host</h2><div id="health"></div></section>
+<section><h2>Detectors</h2><div id="detectors"></div></section>
+</div>
+<section><h2>Container CPU, last 24 hours (% of its limit)</h2><div id="cpu"></div></section>
+<section><h2>Measured response times</h2><div class="scroll" id="results"></div></section>
+<section><h2>Recent automatic actions</h2><div class="scroll" id="recent"></div></section>
+<footer>Source: <a href="https://github.com/pl4in/shch">github.com/pl4in/shch</a> · <span id="generated"></span></footer>
+</main>
+<script>
+const LABEL={ssh_auth_fail:"SSH brute force",container_die:"Crash loop",container_cpu:"CPU hog",container_unhealthy:"Unhealthy app",sensitive_file_change:"Sensitive file change",crashloop:"Crash loop",cpuhog:"CPU hog",ssh_bruteforce:"SSH brute force",unhealthy:"Unhealthy app",sensitive_touch:"Sensitive file change"};
+const el=(t,a={},...k)=>{const e=document.createElement(t);for(const[n,v]of Object.entries(a))n==="class"?e.className=v:e.setAttribute(n,v);for(const c of k)e.append(c);return e};
+const ago=s=>{const m=Math.round((Date.now()-new Date(s))/60000);return m<1?"just now":m<60?m+" min ago":Math.round(m/60)+" h ago"};
+const time=s=>new Date(s).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+function table(head,rows,num=[]){const t=el("table");t.append(el("tr",{},...head.map((h,i)=>el("th",num.includes(i)?{class:"num"}:{},h))));for(const r of rows)t.append(el("tr",{},...r.map((c,i)=>el("td",num.includes(i)?{class:"num"}:{},c))));return t}
+function chart(points){if(!points.length)return el("p",{},"No data in the last 24 hours.");const W=1000,H=150,P=6,max=Math.max(100,...points.map(p=>p.pctOfLimit));const t0=new Date(points[0].ts),t1=new Date(points.at(-1).ts),span=Math.max(1,t1-t0);
+const x=p=>P+(new Date(p.ts)-t0)/span*(W-2*P),y=v=>H-P-(v/max)*(H-2*P);const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("role","img");svg.setAttribute("aria-label","Container CPU as a percentage of its limit");
+const line=(y1,dash)=>{const l=document.createElementNS(ns,"line");Object.entries({x1:P,x2:W-P,y1,y2:y1,stroke:"currentColor","stroke-opacity":.25,"stroke-dasharray":dash}).forEach(([k,v])=>l.setAttribute(k,v));svg.append(l)};line(y(80),"6 6");line(y(0),"");
+const pl=document.createElementNS(ns,"polyline");pl.setAttribute("points",points.map(p=>`${x(p)},${y(p.pctOfLimit)}`).join(" "));Object.entries({fill:"none",stroke:"var(--accent)","stroke-width":2.5,"vector-effect":"non-scaling-stroke"}).forEach(([k,v])=>pl.setAttribute(k,v));svg.append(pl);
+const box=el("div");box.append(svg,el("p",{style:"margin:6px 0 0;color:var(--muted);font-size:13px"},`Dashed line: 80% alarm threshold · peak ${Math.max(...points.map(p=>p.pctOfLimit))}% · ${time(points[0].ts)} to ${time(points.at(-1).ts)}`));return box}
+async function load(){let s;try{const r=await fetch("status.json?"+Date.now());s=await r.json()}catch{document.getElementById("freshness").textContent="Status unavailable";return}
+const f=document.getElementById("freshness"),age=(Date.now()-new Date(s.generatedAt))/60000;
+if(s.state==="archived"){f.className="pill warn";f.textContent="Archived · stack deleted"}else if(age>20){f.className="pill warn";f.textContent="Stale · updated "+ago(s.generatedAt)}else{f.className="pill ok";f.textContent="Live · updated "+ago(s.generatedAt)}
+document.getElementById("generated").textContent="Data generated "+time(s.generatedAt);
+const h=document.getElementById("health");h.replaceChildren(el("div",{class:"kv"},el("span",{},"App container"),el("span",{class:"pill "+(s.health.appHealthy?"ok":"bad")},s.health.appHealthy===null?"No data":s.health.appHealthy?"Healthy":"Not healthy")),el("div",{class:"kv"},el("span",{},"Last heartbeat"),el("span",{},s.health.lastHeartbeat?ago(s.health.lastHeartbeat):"–")),el("div",{class:"kv"},el("span",{},"Actions in last 24 h"),el("span",{},String(s.last24h.reduce((a,e)=>a+e.count,0)))));
+document.getElementById("detectors").replaceChildren(...s.detectors.map(d=>el("div",{class:"det"},el("span",{},LABEL[d.name]||d.name),el("span",{class:"pill "+(d.state==="OK"?"ok":d.state==="ALARM"?"bad":"warn")},d.state==="OK"?"OK":d.state==="ALARM"?"Alarm":"No data"))));
+document.getElementById("cpu").replaceChildren(chart(s.cpu24h));
+document.getElementById("results").replaceChildren(s.results.length?table(["Scenario","Runs","Detect median (s)","Fixed median (s)","Fixed worst (s)"],s.results.map(r=>[LABEL[r.scenario]||r.scenario,String(r.runs),String(r.detectP50),String(r.remediateP50),String(r.remediateMax)]),[1,2,3,4]):el("p",{},"Benchmark not run yet."));
+document.getElementById("recent").replaceChildren(s.recent.length?table(["When","Detector","Action","Result","Trigger","Seconds"],s.recent.slice(0,15).map(r=>[time(r.ts),LABEL[r.detector]||r.detector,r.action.replace(/_/g," "),r.status==="Suppressed"?"suppressed (cooldown)":r.result||r.status.toLowerCase(),r.trigger,String(r.latencySec)]),[5]):el("p",{},"No actions yet."))}
+load();setInterval(load,60000);
+</script>
+</body>
+</html>
