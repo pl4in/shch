@@ -59,7 +59,7 @@ const h=document.getElementById("health");h.replaceChildren(el("div",{class:"kv"
 document.getElementById("detectors").replaceChildren(...s.detectors.map(d=>el("div",{class:"det"},el("span",{},LABEL[d.name]||d.name),el("span",{class:"pill "+(d.state==="OK"?"ok":d.state==="ALARM"?"bad":"warn")},d.state==="OK"?"OK":d.state==="ALARM"?"Alarm":"No data"))));
 document.getElementById("cpu").replaceChildren(chart(s.cpu24h));
 document.getElementById("results").replaceChildren(s.results.length?table(["Scenario","Runs","Detect median (s)","Fixed median (s)","Fixed worst (s)"],s.results.map(r=>[LABEL[r.scenario]||r.scenario,String(r.runs),String(r.detectP50),String(r.remediateP50),String(r.remediateMax)]),[1,2,3,4]):el("p",{},"Benchmark not run yet."));
-document.getElementById("recent").replaceChildren(s.recent.length?table(["When","Detector","Action","Result","Trigger","Seconds"],s.recent.slice(0,15).map(r=>[time(r.ts),LABEL[r.detector]||r.detector,r.action.replace(/_/g," "),r.status==="Suppressed"?"suppressed (cooldown)":r.result||r.status.toLowerCase(),r.trigger,String(r.latencySec)]),[5]):el("p",{},"No actions yet."))}
+document.getElementById("recent").replaceChildren(s.recent.length?table(["When","Detector","Action","Result","Trigger","Seconds after alarm"],s.recent.slice(0,15).map(r=>[time(r.ts),LABEL[r.detector]||r.detector,r.action.replace(/_/g," "),r.status==="Suppressed"?"suppressed (cooldown)":r.result||r.status.toLowerCase(),r.trigger,String(r.latencySec)]),[5]):el("p",{},"No actions yet."))}
 load();setInterval(load,60000);
 </script>
 </body>

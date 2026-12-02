@@ -2,7 +2,8 @@ name: Status page
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    # Off the top of the hour, when GitHub most often delays or drops runs.
+    - cron: "3-58/5 * * * *"
   workflow_dispatch:
     inputs:
       archive:
