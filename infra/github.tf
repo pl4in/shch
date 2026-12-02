@@ -94,3 +94,62 @@ resource "aws_iam_role_policy" "deploy" {
   role   = aws_iam_role.deploy.id
   policy = data.aws_iam_policy_document.deploy.json
 }
+
+# Read-only role for the status page (FR-30).
+data "aws_iam_policy_document" "assume_status" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    # Deploying to Pages uses the github-pages environment, which changes the
+    # subject; the environment only accepts deployments from main.
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository_subject}:environment:github-pages"]
+    }
+  }
+}
+
+resource "aws_iam_role" "status" {
+  name                 = "shch-gha-status"
+  assume_role_policy   = data.aws_iam_policy_document.assume_status.json
+  max_session_duration = 3600
+}
+
+data "aws_iam_policy_document" "status" {
+  statement {
+    sid       = "ReadRecords"
+    actions   = ["dynamodb:Scan"]
+    resources = [aws_dynamodb_table.actions.arn]
+  }
+
+  statement {
+    sid       = "ReadAlarms"
+    actions   = ["cloudwatch:DescribeAlarms"]
+    resources = ["arn:aws:cloudwatch:${var.region}:${data.aws_caller_identity.current.account_id}:alarm:shch-*"]
+  }
+
+  # No resource-level scoping exists for this action (NFR-8 exemption).
+  statement {
+    sid       = "ReadMetrics"
+    actions   = ["cloudwatch:GetMetricData"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "status" {
+  name   = "shch-status"
+  role   = aws_iam_role.status.id
+  policy = data.aws_iam_policy_document.status.json
+}

@@ -14,3 +14,8 @@ output "deploy_role_arn" {
   description = "Set as the GitHub secret AWS_DEPLOY_ROLE_ARN."
   value       = aws_iam_role.deploy.arn
 }
+
+output "status_role_arn" {
+  description = "Set as the GitHub secret AWS_STATUS_ROLE_ARN."
+  value       = aws_iam_role.status.arn
+}

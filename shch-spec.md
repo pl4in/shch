@@ -6,7 +6,7 @@
 **Course:** CSSF4017P PBL Assignment 2  
 **Main track:** E (Unit V: virtualization and cloud security)  
 **Secondary track:** A (Unit I: OS monitoring, hardening, recovery)  
-**Spec version:** 0.7 (see Changelog)  
+**Spec version:** 0.8 (see Changelog)  
 
 ## Context
 
@@ -128,9 +128,9 @@ bench/              measure.py
   - `ssh_bruteforce.sh` MUST use nonexistent usernames, since password authentication is off (FR-11).
   - `crashloop.sh` MUST send SIGKILL to the container's PID from the host, through `systemd-run` (AppArmor refuses signals into a container from SSM's confined shell). `docker kill` counts as a manual stop and prevents the restart policy from acting. It MUST wait for the container to be running again between kills.
   - `unhealthy.sh` MUST send SIGUSR1 to that PID the same way (FR-37).
-  - `reset.sh` MUST run before each run: call SSM document `shch-reset` (remove SHCH bans, recreate `shch-app` from the current digest at 0.5 CPU, record the reset time), delete cooldown items, and wait until all five alarms are `OK`.
+  - `reset.sh` MUST run before each run: call SSM document `shch-reset` (remove SHCH bans, recreate `shch-app` from the current digest at 0.5 CPU, record the reset time), delete the scenario's cooldown item, and wait until the scenario's alarm is `OK`. Other alarms may still be on: action preconditions make them harmless.
 - FR-29: `bench/measure.py` MUST compute, per run, `t_detect` (`alarmTs`) and `t_remediate` (`doneTs`) minus `t_start`, both from the first ActionRecord with `result` `ok` (or `alert_only`) for that scenario after `t_start`, and output a CSV. `describe-alarms` MUST NOT be used as the source because it holds only the latest state change.
-- FR-30: A scheduled workflow (`status.yml`, every 5 min, also runnable by hand, only while repository variable `STATUS_ENABLED` is `true`) MUST read DynamoDB, alarm states and metrics through a read-only OIDC role, sanitize them, and publish `status.json` and a static `index.html` to GitHub Pages. The page MUST:
+- FR-30: A scheduled workflow (`status.yml`, every 5 min, also runnable by hand, only while repository variable `STATUS_ENABLED` is `true`, deploying through the `github-pages` environment) MUST read DynamoDB, alarm states and metrics through a read-only OIDC role, sanitize them, and publish `status.json` and a static `index.html` to GitHub Pages. The page MUST:
   - Show container health and last heartbeat, the five detector states, 24 h of container CPU, recent actions with latency, and the benchmark results.
   - Show the age of the data and mark it stale after 20 min, so old data is never presented as live. GitHub may delay scheduled runs.
   - Be read-only, with no control that triggers an attack or action.
@@ -143,7 +143,7 @@ bench/              measure.py
 
 ## Non-Functional Requirements
 
-- NFR-1 (latency): For each scenario, p95 of `t_remediate - t_start` MUST be at most 300 s over 10 runs.
+- NFR-1 (latency): For each scenario, p95 of `t_remediate - t_start` MUST be at most 300 s over 5 runs (with 5 runs, p95 is the slowest run).
 - NFR-2 (attack surface): `aws ec2 describe-security-groups` on the instance SG MUST show zero ingress rules in the default configuration.
 - NFR-3 (credentials): Gitleaks MUST report zero findings on the full history of `main`. Deliberate-failure branches (AC-1) MUST never be merged and MUST be deleted after evidence capture. Terraform MUST create zero IAM users. One operator IAM user MAY be created by hand, with no access keys, used only through `aws login` short-lived credentials and deleted after teardown. It SHOULD have MFA.
 - NFR-4 (cost): The stack MUST NOT create NAT gateways, customer-managed KMS keys, load balancers, VPC interface endpoints, or RDS instances. Total credit usage MUST stay under $25. The stack SHOULD run for 30 days or less in total. Development sessions SHOULD destroy it afterwards, and the final run SHOULD stay up until marking.
@@ -272,9 +272,9 @@ bench/              measure.py
 - Then `actions.jsonl` has exactly one new line with matching `actionId`, and for `alert_only` an SNS message is delivered or the line has `detail = "sns_not_configured"`
 
 ### AC-23: Simulations produce measurable runs (FR-28, FR-29)
-- Given a scenario script has been run 10 times
+- Given each scenario script has been run 5 times by `sim/run_all.sh`
 - When `bench/measure.py` is executed
-- Then the output CSV has 10 rows for each of the five scenarios with `t_start`, `t_detect`, `t_remediate` populated and no negative latencies
+- Then the output CSV has 5 rows for each of the five scenarios with `t_start`, `t_detect`, `t_remediate` populated and no negative latencies
 
 ### AC-24: Budget exists before compute (FR-32)
 - Given a fresh Terraform apply
@@ -529,7 +529,7 @@ Metric filters publish 0 when no event matches, so alarms clear promptly. All al
 3. OIDC provider, deploy role, SSM parameters and documents, `deploy.yml` with smoke test and rollback (FR-5 to FR-8, FR-36). Prove AC-4 to AC-7, AC-21 (the sshd config arrives through `shch-install`), AC-31.
 4. Host agents: auditd rules, CloudWatch agent, `shch-watch` (FR-14 to FR-16). Prove AC-10.
 5. Detectors, EventBridge, Lambda, DynamoDB, `shch-act` (FR-17 to FR-27, FR-33 to FR-35, FR-38). Prove AC-11 to AC-17, AC-22, AC-25 to AC-30.
-6. `sim/`, `reset.sh` and `bench/` runs, 10 per scenario (FR-28, FR-29, NFR-1). Prove AC-23.
+6. `sim/`, `reset.sh` and `bench/` runs, 5 per scenario, alternating scenarios (FR-28, FR-29, NFR-1). Prove AC-23.
 7. `status.yml` and GitHub Pages (FR-30). Prove AC-18, AC-32.
 8. Capture all evidence, then `terraform destroy` (FR-31). Prove AC-19.
 
@@ -550,6 +550,10 @@ Stretch (SHOULD/MAY): FR-27 SNS delivery and EC-3 heartbeat alarm, both created 
 | Threat table | STRIDE rows per component | 4 Design and Methodology |
 
 ## Changelog
+
+### 0.8 (2026-12-02)
+
+- 5 runs per scenario to fit the deadline; scenarios alternate and reset only their own alarm.
 
 ### 0.7 (2026-12-02)
 
