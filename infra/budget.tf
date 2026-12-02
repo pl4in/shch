@@ -41,7 +41,8 @@ resource "aws_budgets_budget" "credits" {
 }
 
 # Stops the server automatically once usage before credits passes $30.
-# Budget data can lag by up to a day, so this is a backstop, not a hard cap.
+# Budget data can lag by up to a day, and annual budgets restart on 1 January,
+# so this is a backstop, not a hard cap.
 resource "aws_budgets_budget" "stop" {
   name         = "shch-stop"
   budget_type  = "COST"
@@ -87,7 +88,7 @@ resource "aws_iam_role" "budget_action" {
 
 resource "aws_iam_role_policy_attachment" "budget_action" {
   role       = aws_iam_role.budget_action.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM"
+  policy_arn = "arn:aws:iam::aws:policy/AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM"
 }
 
 resource "aws_budgets_budget_action" "stop_host" {
