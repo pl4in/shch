@@ -44,8 +44,7 @@ def metrics(now: datetime) -> tuple[list[dict], dict]:
     result = aws("cloudwatch", "get-metric-data", "--metric-data-queries", json.dumps(queries),
                  "--start-time", iso(start), "--end-time", iso(now))
     series = {r["Id"]: list(zip(r["Timestamps"], r["Values"])) for r in result["MetricDataResults"]}
-    cpu = sorted({"ts": iso(t), "pctOfLimit": round(v, 1)} for t, v in series.get("cpu", []))
-    cpu = sorted(cpu, key=lambda p: p["ts"])
+    cpu = sorted(({"ts": iso(t), "pctOfLimit": round(v, 1)} for t, v in series.get("cpu", [])), key=lambda p: p["ts"])
     health = max(series.get("health", []), default=None)
     return cpu, {
         "appHealthy": None if health is None else health[1] >= 1,
