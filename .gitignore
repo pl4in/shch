@@ -13,3 +13,6 @@ __pycache__/
 .env
 *.pem
 *.key
+
+# Internal design notes stay local
+shch-spec.md
